@@ -1,0 +1,6 @@
+.env
+*.db
+.session-secret
+setup.env
+.pocketcrew/
+local-private/

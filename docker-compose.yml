@@ -1,0 +1,28 @@
+# Declarative spec for the Crew Mentor ComfyUI environment.
+# RunPod pods are single containers and do not run compose directly;
+# setup.sh performs the same steps inside the pod. This file is the
+# source of truth for ports, mounts and environment, and can be used
+# as-is on any local Docker host with an NVIDIA GPU.
+services:
+  comfyui:
+    image: ghcr.io/aieeiee/crew-mentor-comfyui:latest
+    build: .
+    ports:
+      - "8188:8188"
+      - "8888:8888"
+    volumes:
+      # RunPod global volume (models + workflows + outputs)
+      - /workspace-global:/workspace-global
+    environment:
+      # Set in the RunPod template / local .env, never commit values.
+      # CREW_MENTOR_PRELOAD: none (default) | clip (H3 5) | anchor (Edit 4) | all (9)
+      - CREW_MENTOR_PRELOAD=none
+      - COMFYUI_PASSWORD=${COMFYUI_PASSWORD:-}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    # No command: image ENTRYPOINT launches setup, then base /start.sh.
