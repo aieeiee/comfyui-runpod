@@ -42,6 +42,12 @@ A40 Pod에서 검증했습니다.
 
 ## 실측 메모 (A40, 시간당 0.60달러)
 
+- 기준 이미지 태그:
+  `ghcr.io/aieeiee/crew-mentor-comfyui:7ebf30f4e2315deffa0b16c5b45ba4c8d4d89b9a`
+- 모델 프리로드 기본값은 `none`입니다. 프리로드가 네트워크 볼륨
+  IO 경합의 원인이 돼서, 첫 작업이 모델을 직접 읽는 쪽이
+  빠릅니다. 필요하면 환경변수 `CREW_MENTOR_PRELOAD`를
+  `clip`·`anchor`·`all` 중 하나로 바꿀 수 있습니다.
 - setup 완료까지 약 1분 (수기 셋팅 없음).
 - 첫 클립은 모델 cold 로딩 때문에 오래 걸릴 수 있습니다.
   실측에서는 첫 클립 37분 38초, 모델이 RAM에 올라간 warm
@@ -56,8 +62,9 @@ docker build -t ghcr.io/<your-account>/crew-mentor-comfyui:latest .
 docker push ghcr.io/<your-account>/crew-mentor-comfyui:latest
 ```
 
-GitHub Actions 워크플로우(`.github/workflows/build-image.yml`)가
-푸시할 때마다 이미지를 빌드해 GHCR에 올립니다.
+이 저장소에는 GitHub Actions 워크플로우가 포함돼 있지 않습니다.
+위처럼 직접 빌드해 푸시하거나, 본인 저장소에 빌드 워크플로우를
+추가하세요.
 
 ## 주의
 
