@@ -5,7 +5,8 @@
 # as-is on any local Docker host with an NVIDIA GPU.
 services:
   comfyui:
-    image: ghcr.io/aieeiee/crew-mentor-comfyui:latest
+    # SHA-pinned (latest reuses stale host cache); bump on each release
+    image: ghcr.io/aieeiee/crew-mentor-comfyui:7a6ed515ae7f8156b01de4727b5b3a32270fea93
     build: .
     ports:
       - "8188:8188"
@@ -17,6 +18,13 @@ services:
       # Set in the RunPod template / local .env, never commit values.
       # CREW_MENTOR_PRELOAD: none (default) | clip (H3 5) | anchor (Edit 4) | all (9)
       - CREW_MENTOR_PRELOAD=none
+      # CREW_MENTOR_LOCAL_COPY: clip (default) | anchor | all | none
+      # copies models global volume -> pod-local NVMe before jobs
+      - CREW_MENTOR_LOCAL_COPY=clip
+      # CREW_MENTOR_VRAM_MODE: normal (default, no flag, dynamic VRAM on)
+      # highvram + local copy OOM-killed every job (2026-12-24 A40 audit);
+      # normal measured cold 4m47s / warm 3m43s, OOM 0. Do not re-default.
+      - CREW_MENTOR_VRAM_MODE=normal
       - COMFYUI_PASSWORD=${COMFYUI_PASSWORD:-}
     deploy:
       resources:

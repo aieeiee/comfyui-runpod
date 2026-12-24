@@ -88,15 +88,15 @@ A40 Pod에서 검증했습니다.
 ## 실측 메모 (A40, 시간당 0.60달러)
 
 - 기준 이미지 태그:
-  `ghcr.io/aieeiee/crew-mentor-comfyui:7a6ed515ae7f8156b01de4727b5b3a32270fea93`
+  `ghcr.io/aieeiee/crew-mentor-comfyui:cb99385ba81efa5ad55625ea2c73b87e88f0434a`
 - 모델 프리로드 기본값은 `none`입니다. 프리로드가 네트워크 볼륨
   IO 경합의 원인이 돼서, 첫 작업이 모델을 직접 읽는 쪽이
   빠릅니다. 필요하면 환경변수 `CREW_MENTOR_PRELOAD`를
   `clip`·`anchor`·`all` 중 하나로 바꿀 수 있습니다.
-- setup 완료까지 약 1분 (수기 셋팅 없음).
-- 첫 클립은 모델 cold 로딩 때문에 오래 걸릴 수 있습니다.
-  실측에서는 첫 클립 37분 38초, 모델이 RAM에 올라간 warm
-  상태에서는 약 3분 38초였습니다.
+- setup+모델 로컬 복사까지 약 4분 35초 (수기 셋팅 없음,
+  A40 실측). 첫 클립(쿨) 4분 47초, 이후 웜 클립
+  3분 43초·3분 44초, OOM 0이었습니다. 로컬 복사가 없을 때는
+  첫 클립이 37분 38초까지 걸린 적도 있습니다.
 - Pod를 끄지 않으면 계속 과금됩니다. 작업이 끝나면 Pod를
   종료하세요. 네트워크 볼륨은 Pod와 별도로 과금됩니다.
 
@@ -124,3 +124,8 @@ docker push ghcr.io/<your-account>/crew-mentor-comfyui:latest
 - setup이 `CREW_MENTOR_LOCAL_COPY=clip`(기본) 세트를 `/workspace/models-local`(Pod 로컬 NVMe)로 순차 복사하고 크기 대조 후 로컬 경로를 먼저, 글로벌을 폴백으로 씁니다.
 - 복사 완료 전에는 자동 큐 피더가 큐를 투입하지 않습니다. 상태 파일: `/tmp/crew-mentor-local-copy.status`
 - 볼륨 디스크가 부족하면 Pod 시작 전에 크기를 늘리세요.
+
+## VRAM 모드 (OOM 완화, 2026-12-24 확정)
+- 기본값은 `CREW_MENTOR_VRAM_MODE=normal`(플래그 없음, 동적 VRAM 켜짐)입니다. setup.sh 기본값과 docker-compose.yml 모두 normal로 명시돼 있습니다.
+- 실측(A40, `CREW_MENTOR_LOCAL_COPY=clip`+`CREW_MENTOR_PRELOAD=none`+`CREW_MENTOR_VRAM_MODE=normal`): 셋팅+복사 4분 35초, 쿨 클립 4분 47초, 웜 3분 43초·3분 44초, OOM 0, 큐 7 유지.
+- 이전 `--highvram`+로컬 복사 조합은 OOM으로 전멸했습니다. highvram을 다시 기본값으로 만들지 마세요. 다른 모드(highvram/gpuonly/lowvram/novram)는 의도적으로만 지정하고, 잘못된 값이면 setup이 즉시 실패합니다.

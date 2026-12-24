@@ -97,6 +97,18 @@ esac
 echo "pending set=$LOCAL_COPY_SET $(date -Is)" > "$LOCAL_COPY_STATUS"
 echo "[setup] local copy set=$LOCAL_COPY_SET dest=$LOCAL_MODELS_DIR (status: $LOCAL_COPY_STATUS)"
 
+# VRAM mode validation (default normal; see OOM audit note at
+# vram_arg_wanted). Fail fast on a typo instead of silently
+# falling back, so the pod env is exactly what was intended.
+case "${CREW_MENTOR_VRAM_MODE:-normal}" in
+  normal|highvram|gpuonly|lowvram|novram)
+    VRAM_MODE="${CREW_MENTOR_VRAM_MODE:-normal}" ;;
+  *)
+    echo "[setup] ERROR CREW_MENTOR_VRAM_MODE='${CREW_MENTOR_VRAM_MODE}' invalid; use normal|highvram|gpuonly|lowvram|novram" >&2
+    exit 1 ;;
+esac
+echo "[setup] vram mode=$VRAM_MODE (normal = no flag, dynamic VRAM on, OOM-safe default)"
+
 echo "[setup] global=$GLOBAL comfyui=$COMFYUI_DIR backend=$BACKEND"
 # Base image refuses to start ComfyUI without COMFYUI_PASSWORD (>=12
 # chars). Set it in the RunPod template environment, never in git.
@@ -526,15 +538,21 @@ comfy_python() {
   command -v python3 || command -v python
 }
 
-# VRAM mode (2026-12-24 slow-clip audit): the A40 first clip took
-# 37m38s vs ~6min warm on the local 3090, with VRAM 87-90% and CPU
-# load ~10 - the signature of dynamic-VRAM paging/offload thrash
-# plus cold model reads from the network volume. On a >=32GB pod
-# the whole H3 set (~35GB) fits in VRAM, so default to --highvram
-# (keep models resident, no CPU offload paging). Override with
-# CREW_MENTOR_VRAM_MODE=normal|lowvram|novram on small GPUs.
+# VRAM mode (2026-12-24 OOM audit, confirmed): default is normal
+# (no flag, dynamic VRAM paging ON). Measured on an A40 pod with
+# CREW_MENTOR_LOCAL_COPY=clip + CREW_MENTOR_PRELOAD=none +
+# CREW_MENTOR_VRAM_MODE=normal: setup+copy 4m35s (pod created ->
+# queue fed), cold clip 4m47s, warm clips 3m43s and 3m44s, OOM 0,
+# queue held at 7. The earlier --highvram + local-copy combination
+# OOM-killed every job: highvram keeps models resident and leaves
+# no headroom for activations once models load fast from local
+# NVMe. Do NOT make highvram the default again (it was the default
+# in the slow-clip audit, before local copy existed). Override
+# only deliberately: CREW_MENTOR_VRAM_MODE=highvram|gpuonly|
+# lowvram|novram.
 vram_arg_wanted() {
-  case "${CREW_MENTOR_VRAM_MODE:-highvram}" in
+  case "${CREW_MENTOR_VRAM_MODE:-normal}" in
+    normal)   echo "" ;;
     highvram) echo "--highvram" ;;
     gpuonly)  echo "--gpu-only" ;;
     lowvram)  echo "--lowvram" ;;
@@ -542,17 +560,25 @@ vram_arg_wanted() {
     *)        echo "" ;;
   esac
 }
-# True when a running backend already carries the wanted VRAM flag
-# (or none is wanted). The base start.sh launches ComfyUI with its
-# own args; without this check --highvram would silently not apply.
+# True when a running backend already matches the wanted VRAM mode.
+# The base start.sh launches ComfyUI with its own args; without this
+# check the wanted mode would silently not apply. In normal mode a
+# backend carrying any VRAM flag (e.g. --highvram) does NOT match
+# and must be restarted without it.
 backend_has_vram_arg() {
-  local want pid
+  local want pid cmd
   want="$(vram_arg_wanted)"
-  [ -z "$want" ] && return 0
   for pid in $(pgrep -f '[m]ain\.py' || true); do
-    tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q -- "$want" && return 0
+    cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
+    if [ -n "$want" ]; then
+      case "$cmd" in *"$want"*) return 0 ;; esac
+    else
+      case "$cmd" in
+        *--highvram*|*--lowvram*|*--novram*|*--gpu-only*) return 1 ;;
+      esac
+    fi
   done
-  return 1
+  [ -z "$want" ]
 }
 
 start_backend() {
