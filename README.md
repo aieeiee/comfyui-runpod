@@ -88,7 +88,7 @@ A40 Pod에서 검증했습니다.
 ## 실측 메모 (A40, 시간당 0.60달러)
 
 - 기준 이미지 태그:
-  `ghcr.io/aieeiee/crew-mentor-comfyui:16d7ee5ea381c20d6b56d52fecbd4c5e68d284dd`
+  `ghcr.io/aieeiee/crew-mentor-comfyui:7a6ed515ae7f8156b01de4727b5b3a32270fea93`
 - 모델 프리로드 기본값은 `none`입니다. 프리로드가 네트워크 볼륨
   IO 경합의 원인이 돼서, 첫 작업이 모델을 직접 읽는 쪽이
   빠릅니다. 필요하면 환경변수 `CREW_MENTOR_PRELOAD`를
@@ -118,3 +118,9 @@ docker push ghcr.io/<your-account>/crew-mentor-comfyui:latest
 - 비밀번호와 토큰은 저장소 파일에 기록하지 마세요. 로컬
   인증 파일(저장소 밖, 권한 600)과 Pod 환경변수로만
   전달합니다. 자세한 순서는 위 "비밀번호 셋팅"을 보세요.
+
+## 모델 로컬 디스크 복사 (웜 속도)
+- 글로벌 볼륨에서 직접 읽으면 작업마다 모델 재로딩이 30분 이상 걸릴 수 있습니다.
+- setup이 `CREW_MENTOR_LOCAL_COPY=clip`(기본) 세트를 `/workspace/models-local`(Pod 로컬 NVMe)로 순차 복사하고 크기 대조 후 로컬 경로를 먼저, 글로벌을 폴백으로 씁니다.
+- 복사 완료 전에는 자동 큐 피더가 큐를 투입하지 않습니다. 상태 파일: `/tmp/crew-mentor-local-copy.status`
+- 볼륨 디스크가 부족하면 Pod 시작 전에 크기를 늘리세요.

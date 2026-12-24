@@ -72,6 +72,31 @@ esac
 echo "pending set=$PRELOAD_SET $(date -Is)" > "$PRELOAD_STATUS"
 echo "[setup] preload set=$PRELOAD_SET (status: $PRELOAD_STATUS)"
 
+# Local-disk model copy (2026-12-24 warm-speed fix): reading models
+# directly from the global network volume (geesefs) makes every job
+# cold-load (~35min) because dynamic VRAM paging unloads models
+# between jobs and small random reads on geesefs collapse to
+# ~13MB/s. Sequential copy to the pod-local NVMe (/workspace) is
+# fast (~3.5-5min for 35GB) and reloads from local disk take tens
+# of seconds. CREW_MENTOR_LOCAL_COPY: clip|anchor|all|none
+# (default clip). Status file gates the feeder: no queue submission
+# before copy completes. A copy of the status also lands in the
+# output dir so the external feeder can read it via /view.
+LOCAL_COPY_STATUS="${CREW_MENTOR_LOCAL_COPY_STATUS:-/tmp/crew-mentor-local-copy.status}"
+LOCAL_MODELS_DIR="${CREW_MENTOR_LOCAL_MODELS_DIR:-/workspace/models-local}"
+case "${CREW_MENTOR_LOCAL_COPY:-clip}" in
+  clip|h3)     LOCAL_COPY_SET="clip" ;;
+  anchor|edit) LOCAL_COPY_SET="anchor" ;;
+  all)         LOCAL_COPY_SET="all" ;;
+  none)        LOCAL_COPY_SET="none" ;;
+  *)
+    echo "[setup] ERROR CREW_MENTOR_LOCAL_COPY='${CREW_MENTOR_LOCAL_COPY}' invalid; use clip|anchor|all|none" >&2
+    echo "failed set=invalid $(date -Is)" > "$LOCAL_COPY_STATUS"
+    exit 1 ;;
+esac
+echo "pending set=$LOCAL_COPY_SET $(date -Is)" > "$LOCAL_COPY_STATUS"
+echo "[setup] local copy set=$LOCAL_COPY_SET dest=$LOCAL_MODELS_DIR (status: $LOCAL_COPY_STATUS)"
+
 echo "[setup] global=$GLOBAL comfyui=$COMFYUI_DIR backend=$BACKEND"
 # Base image refuses to start ComfyUI without COMFYUI_PASSWORD (>=12
 # chars). Set it in the RunPod template environment, never in git.
@@ -201,6 +226,88 @@ for f in $REQUIRED_MODELS; do
   fi
 done
 [ "$missing" -eq 0 ] || exit 1
+
+# --- Local-disk copy of the selected model set (sequential only) ---
+CLIP_MODELS_EARLY="
+diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
+loras/pi_h3_1_5_4step_dwd_adapter_int8_convrot.safetensors
+text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors
+vae/minimax_h3_video_vae_int8_convrot.safetensors
+vae/minimax_h3_audio_vae_fp32.safetensors"
+ANCHOR_MODELS_EARLY="
+diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors
+loras/Qwen-Image-Edit-2511-Lightning-8steps-V1.0-bf16.safetensors
+text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors
+vae/qwen_image_vae.safetensors"
+case "$LOCAL_COPY_SET" in
+  clip)   local_copy_files="$CLIP_MODELS_EARLY" ;;
+  anchor) local_copy_files="$ANCHOR_MODELS_EARLY" ;;
+  all)    local_copy_files="$CLIP_MODELS_EARLY $ANCHOR_MODELS_EARLY" ;;
+  none)   local_copy_files="" ;;
+esac
+MODELS_LOCAL_OK=0
+if [ "$LOCAL_COPY_SET" = "none" ]; then
+  echo "skipped set=none $(date -Is)" > "$LOCAL_COPY_STATUS"
+  echo "[setup] local copy skipped (CREW_MENTOR_LOCAL_COPY=none)"
+else
+  echo "running set=$LOCAL_COPY_SET $(date -Is)" > "$LOCAL_COPY_STATUS"
+  copy_start=$(date +%s)
+  copy_bytes=0
+  copy_failed=0
+  # Disk space check: need set size + 2GB headroom on local disk.
+  need_bytes=0
+  for f in $local_copy_files; do
+    sz="$(stat -c%s "$MODELS_SRC/$f" 2>/dev/null || echo 0)"
+    dst="$LOCAL_MODELS_DIR/$f"
+    if [ -f "$dst" ] && [ "$(stat -c%s "$dst" 2>/dev/null || echo 0)" = "$sz" ]; then
+      continue
+    fi
+    need_bytes=$((need_bytes + sz))
+  done
+  mkdir -p "$LOCAL_MODELS_DIR"
+  avail_kb="$(df -Pk "$LOCAL_MODELS_DIR" | awk 'NR==2{print $4}')"
+  avail_bytes=$((avail_kb * 1024))
+  echo "[setup] local copy need=$need_bytes avail=$avail_bytes dest=$LOCAL_MODELS_DIR"
+  if [ "$avail_bytes" -lt $((need_bytes + 2147483648)) ]; then
+    echo "[setup] ERROR local disk space insufficient for model copy; enlarge volume disk before start" >&2
+    echo "failed set=$LOCAL_COPY_SET reason=disk_space $(date -Is)" > "$LOCAL_COPY_STATUS"
+    exit 1
+  fi
+  for f in $local_copy_files; do
+    src="$MODELS_SRC/$f"
+    dst="$LOCAL_MODELS_DIR/$f"
+    src_size="$(stat -c%s "$src")"
+    if [ -f "$dst" ] && [ "$(stat -c%s "$dst" 2>/dev/null || echo 0)" = "$src_size" ]; then
+      echo "[setup] local copy skip (same size): $f"
+      copy_bytes=$((copy_bytes + src_size))
+      continue
+    fi
+    mkdir -p "$(dirname "$dst")"
+    echo "[setup] local copy: $f ($src_size bytes)"
+    if ! cp "$src" "$dst.part"; then
+      echo "[setup] ERROR local copy failed: $f" >&2
+      copy_failed=1
+      break
+    fi
+    dst_size="$(stat -c%s "$dst.part")"
+    if [ "$dst_size" != "$src_size" ]; then
+      echo "[setup] ERROR local copy size mismatch: $f src=$src_size dst=$dst_size" >&2
+      rm -f "$dst.part"
+      copy_failed=1
+      break
+    fi
+    mv "$dst.part" "$dst"
+    copy_bytes=$((copy_bytes + src_size))
+  done
+  copy_secs=$(( $(date +%s) - copy_start ))
+  if [ "$copy_failed" -ne 0 ]; then
+    echo "failed set=$LOCAL_COPY_SET $(date -Is)" > "$LOCAL_COPY_STATUS"
+    exit 1
+  fi
+  MODELS_LOCAL_OK=1
+  echo "done set=$LOCAL_COPY_SET $(date -Is) bytes=$copy_bytes secs=$copy_secs" > "$LOCAL_COPY_STATUS"
+  echo "[setup] local copy done set=$LOCAL_COPY_SET bytes=$copy_bytes secs=$copy_secs"
+fi
 mkdir -p "$MODELS_SRC/checkpoints" "$MODELS_SRC/diffusion_models" \
          "$MODELS_SRC/text_encoders" "$MODELS_SRC/vae" "$MODELS_SRC/loras" \
          "$MODELS_SRC/model_patches" "$MODELS_SRC/clip_vision" \
@@ -209,9 +316,34 @@ mkdir -p "$MODELS_SRC/checkpoints" "$MODELS_SRC/diffusion_models" \
 
 PATHS_CHANGED=0
 NEW_PATHS="$(mktemp)"
-cat > "$NEW_PATHS" <<YAML
+if [ "$MODELS_LOCAL_OK" = "1" ]; then
+  # Local copy first (fast NVMe), global volume as fallback for the
+  # set that was not copied.
+  cat > "$NEW_PATHS" <<YAML
+crew_mentor_local:
+  base_path: $LOCAL_MODELS_DIR
+  checkpoints: checkpoints
+  diffusion_models: diffusion_models
+  unet: diffusion_models
+  text_encoders: text_encoders
+  clip: text_encoders
+  vae: vae
+  loras: loras
+  model_patches: model_patches
+  clip_vision: clip_vision
+  controlnet: controlnet
+  embeddings: embeddings
+  upscale_models: upscale_models
 crew_mentor_global:
   base_path: $MODELS_SRC
+YAML
+else
+  cat > "$NEW_PATHS" <<YAML
+crew_mentor_global:
+  base_path: $MODELS_SRC
+YAML
+fi
+cat >> "$NEW_PATHS" <<YAML
   checkpoints: checkpoints
   diffusion_models: diffusion_models
   unet: diffusion_models
@@ -254,11 +386,13 @@ if grep -Rqs 'base_path:[[:space:]]*/models' \
   exit 1
 fi
 
-# Install I2I Edit workflow into the global volume so every
+# Install I2I Edit workflow + keeper into the global volume so every
 # pod shares the same recipe (idempotent overwrite of our own files).
 if [ -d /opt/crew-mentor/workflows ]; then
   cp -f /opt/crew-mentor/workflows/*.json "$GLOBAL/crew-mentor/workflows/" 2>/dev/null || true
-  echo "[setup] I2I workflow installed to global"
+  mkdir -p "$GLOBAL/crew-mentor/keeper"
+  cp -f /opt/crew-mentor/keeper/*.py "$GLOBAL/crew-mentor/keeper/" 2>/dev/null || true
+  echo "[setup] I2I workflow + keeper installed to global"
   # Also install into ComfyUI's user workflows dir so they appear in the
   # ComfyUI workflow list (2026-12-23: files only in /opt + global volume
   # were invisible in the UI and the clip test could not run).
@@ -336,6 +470,12 @@ else
   echo "[setup] output symlinked to $GLOBAL_OUTPUT"
 fi
 
+# Publish local-copy status where the external feeder can read it
+# (output dir is on the global volume, served via /view). Feeder
+# must not submit before this says done/skipped for this boot.
+cp -f "$LOCAL_COPY_STATUS" "$GLOBAL_OUTPUT/local_copy_status.txt" 2>/dev/null || true
+echo "[setup] local copy status published: $(cat "$LOCAL_COPY_STATUS")"
+
 # RAM preload is deferred to after node/model verification (see below):
 # preloading first delayed the ready signal by the full model read and
 # page-cache eviction made preloading all 9 models futile when they do
@@ -396,6 +536,7 @@ comfy_python() {
 vram_arg_wanted() {
   case "${CREW_MENTOR_VRAM_MODE:-highvram}" in
     highvram) echo "--highvram" ;;
+    gpuonly)  echo "--gpu-only" ;;
     lowvram)  echo "--lowvram" ;;
     novram)   echo "--novram" ;;
     *)        echo "" ;;
