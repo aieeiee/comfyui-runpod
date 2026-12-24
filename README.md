@@ -43,7 +43,7 @@ A40 Pod에서 검증했습니다.
 ## 실측 메모 (A40, 시간당 0.60달러)
 
 - 기준 이미지 태그:
-  `ghcr.io/aieeiee/crew-mentor-comfyui:7ebf30f4e2315deffa0b16c5b45ba4c8d4d89b9a`
+  `ghcr.io/aieeiee/crew-mentor-comfyui:16d7ee5ea381c20d6b56d52fecbd4c5e68d284dd`
 - 모델 프리로드 기본값은 `none`입니다. 프리로드가 네트워크 볼륨
   IO 경합의 원인이 돼서, 첫 작업이 모델을 직접 읽는 쪽이
   빠릅니다. 필요하면 환경변수 `CREW_MENTOR_PRELOAD`를
