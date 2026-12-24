@@ -25,7 +25,7 @@ services:
       # highvram + local copy OOM-killed every job (2026-12-24 A40 audit);
       # normal measured cold 4m47s / warm 3m43s, OOM 0. Do not re-default.
       - CREW_MENTOR_VRAM_MODE=normal
-      - COMFYUI_PASSWORD=${COMFYUI_PASSWORD:-}
+      - COMFYUI_PASSWORD=<직접 만든 비밀번호>
     deploy:
       resources:
         reservations:

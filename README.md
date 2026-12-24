@@ -18,6 +18,52 @@ A40 Pod에서 검증했습니다.
   RunPod Pod는 단일 컨테이너라 compose를 직접 실행하지 않으며,
   setup.sh가 같은 내용을 Pod 안에서 수행합니다.
 
+## 시작 전에 준비할 것 (전수 목록)
+
+이 저장소만으로는 바로 돌지 않습니다. 아래를 먼저 준비하세요.
+
+1. **RunPod 계정 + 잔액**: Pod와 네트워크 볼륨은 사용 시간·용량만큼
+   과금됩니다. 작업이 끝나면 Pod를 끄세요.
+2. **RunPod API 키 (자동화할 때만)**: 콘솔에서 수동으로 Pod를
+   만들면 필요 없습니다. 에이전트·스크립트로 Pod를 올리고 내리려면
+   콘솔 > Credentials > API Keys > Create API Key에서 **Restricted**로
+   만들고 Pods·Volumes·Catalog 읽기/쓰기만 허용하세요. 키는 한 번만
+   보이니 그 자리에서 로컬 인증 파일(저장소 밖, 권한 600)에
+   저장하세요. 키 실제 값은 저장소·채팅에 절대 넣지 마세요.
+3. **네트워크 볼륨**: 모델 원본을 담을 볼륨을 만들고 Pod에
+   `/workspace-global`로 마운트합니다. 모델 9종 전체는 약 73GB라
+   볼륨은 100GB 이상을 권장합니다. Pod 로컬 디스크(/workspace)는
+   로컬 복사용으로 80GB 이상을 권장합니다. 볼륨은 Pod를 꺼도
+   별도로 과금됩니다.
+4. **모델 파일 9종 (직접 다운로드)**: 이미지에 모델이 없습니다.
+   아래 표대로 Hugging Face에서 받아 볼륨의 `models/` 아래 같은
+   경로에 넣으세요. 전부 게이트(동의) 모델이 아니라 Hugging Face
+   토큰 없이 받을 수 있습니다(2026-12-24 확인). 단, 각 모델
+   라이선스는 직접 확인하세요. 특히 MiniMax H3는 커뮤니티
+   라이선스에 제외 지역이 있어 지역에 따라 별도 라이선스가
+   필요할 수 있습니다.
+
+   | 볼륨 경로 | 출처 (Hugging Face) |
+   |---|---|
+   | `models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors` | Comfy-Org/MiniMax-H3 |
+   | `models/loras/pi_h3_1_5_4step_dwd_adapter_int8_convrot.safetensors` | Lakonik/pi-H3 |
+   | `models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` | Comfy-Org/MiniMax-H3 |
+   | `models/vae/minimax_h3_video_vae_int8_convrot.safetensors` | Comfy-Org/MiniMax-H3 |
+   | `models/vae/minimax_h3_audio_vae_fp32.safetensors` | Comfy-Org/MiniMax-H3 |
+   | `models/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors` | Comfy-Org/Qwen-Image-Edit (`split_files/` 아래) |
+   | `models/loras/Qwen-Image-Edit-2511-Lightning-8steps-V1.0-bf16.safetensors` | lightx2v/Qwen-Image-Edit-2511-Lightning |
+   | `models/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors` | Comfy-Org/Qwen-Image (`split_files/` 아래) |
+   | `models/vae/qwen_image_vae.safetensors` | Comfy-Org/Qwen-Image (`split_files/` 아래) |
+
+   받는 방법: 브라우저로 각 저장소에서 파일을 내려받아 볼륨에
+   올리거나, Pod의 Jupyter 터미널에서 `hf download` 또는 `curl -L`로
+   볼륨 경로에 직접 받으세요. 파일명과 폴더가 표와 다르면 setup이
+   모델을 못 찾고 실패합니다.
+5. **비밀번호**: `COMFYUI_PASSWORD`를 직접 정해 Pod 환경변수에
+   넣습니다. 아래 "비밀번호 셋팅" 순서를 따르세요.
+6. **GPU Pod**: A40(48GB)에서 검증했습니다. VRAM 32GB 이상을
+   권장합니다.
+
 ## 빠른 시작 (RunPod)
 
 1. RunPod에서 네트워크 볼륨을 만들고 모델을 올려둡니다.
