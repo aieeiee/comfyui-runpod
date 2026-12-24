@@ -6,7 +6,7 @@
 services:
   comfyui:
     # SHA-pinned (latest reuses stale host cache); bump on each release
-    image: ghcr.io/aieeiee/crew-mentor-comfyui:7a6ed515ae7f8156b01de4727b5b3a32270fea93
+    image: ghcr.io/aieeiee/crew-mentor-comfyui:cb99385ba81efa5ad55625ea2c73b87e88f0434a
     build: .
     ports:
       - "8188:8188"
