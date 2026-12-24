@@ -5,6 +5,8 @@
 수기 셋팅 없이 Pod 시작 후 약 1분 안에 ComfyUI가 뜨는 것을
 A40 Pod에서 검증했습니다.
 
+이 저장소의 구조와 비용 계산은 영상에서 설명합니다: [AI 영상 GPU 대여로 싸게 만드는 법, 88분 날리고 배운 구조](https://youtu.be/0GW2AYTXsbU) (2026-12-25 오전 6시 KST 공개)
+
 ## 구성
 
 - `Dockerfile` — runpod/comfyui 베이스 + ComfyUI-piFlow 커스텀 노드
